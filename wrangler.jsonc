@@ -6,6 +6,9 @@
   // Cloudflare caches the Worker's responses as their Cache-Control allows and answers from
   // that cache without running the Worker: the live board is fetched once per 30s, not per poll.
   "cache": { "enabled": true },
+  // Keep the Worker's logs: the live board logs every source that fails (a wrong key, an outage)
+  // and any STATUS_OVERRIDE value it can't use.
+  "observability": { "enabled": true },
   "assets": {
     "binding": "ASSETS",
     // Paths with no page get 404.html straight from the assets, so scans for /.env and the
