@@ -7,6 +7,7 @@ import { station } from '../../data/stations';
 import { getStrings } from '../../i18n';
 import LinkButton from '../LinkButton.astro';
 import Picto from '../Picto.astro';
+import { trackKeyframes, type Point, type Timing } from '../../lib/track';
 
 const t = getStrings(Astro.currentLocale);
 const y = t.home.yorimichi;
@@ -18,12 +19,37 @@ const testRide = new URL(
 
 // The ride along the detour slows near the middle station (the prototype's 0.3 to 1 speed
 // curve, sampled): fractions of the path's length against fractions of the loop's time.
-const keyPoints =
-  '0;0.3019;0.3585;0.4151;0.4576;0.5;0.5424;0.5849;0.6415;0.6981;1';
-const keyTimes =
-  '0;0.2349;0.2841;0.3474;0.4108;0.5;0.5892;0.6526;0.7159;0.7651;1';
+const TIMING: Timing = [
+  [0, 0],
+  [0.3019, 0.2349],
+  [0.3585, 0.2841],
+  [0.4151, 0.3474],
+  [0.4576, 0.4108],
+  [0.5, 0.5],
+  [0.5424, 0.5892],
+  [0.5849, 0.6526],
+  [0.6415, 0.7159],
+  [0.6981, 0.7651],
+  [1, 1],
+];
+const TRACK: Point[] = [
+  [14, 132],
+  [70, 132],
+  [120, 82],
+  [220, 82],
+  [270, 132],
+  [326, 132],
+];
+// CSS merges keyframes at the same percentage, so the second one at a corner comes a hair later.
+const detourCss = `@keyframes detour {${trackKeyframes(TRACK, TIMING)
+  .map(({ offset, transform }, i, all) => {
+    const turn = i > 0 && all[i - 1].offset === offset ? 0.01 : 0;
+    return `${(offset * 100 + turn).toFixed(2)}%{transform:${transform}}`;
+  })
+  .join('')}}`;
 ---
 
+<Fragment set:html={`<style>${detourCss}</style>`} />
 <section class="py-sec" aria-labelledby="yorimichi-heading">
   <div class="yori rise" style="--i: 3">
     <div class="yori-jp" lang="ja" aria-hidden="true">
@@ -55,7 +81,7 @@ const keyTimes =
       </div>
     </div>
     <div class="yori-side" aria-hidden="true">
-      <svg class="detour" viewBox="0 0 340 176" data-detour>
+      <svg class="detour" viewBox="0 0 340 176">
         <path class="dt-main" d="M14 132 H326"></path>
         <path class="dt-way" d="M70 132 L120 82 H220 L270 132"></path>
         <g class="dt-train">
@@ -63,15 +89,6 @@ const keyTimes =
           <rect class="w" x="-15" y="-4" width="8" height="5" rx="1"></rect>
           <rect class="w" x="-4" y="-4" width="8" height="5" rx="1"></rect>
           <rect class="w" x="7" y="-4" width="8" height="5" rx="1"></rect>
-          <animateMotion
-            dur="8.26s"
-            repeatCount="indefinite"
-            rotate="auto"
-            calcMode="linear"
-            keyPoints={keyPoints}
-            keyTimes={keyTimes}
-            path="M14 132 H70 L120 82 H220 L270 132 H326"
-          ></animateMotion>
         </g>
         <circle class="dt-st" cx="14" cy="132" r="8"></circle>
         <circle class="dt-st" cx="326" cy="132" r="8"></circle>
@@ -89,24 +106,6 @@ const keyTimes =
     </div>
   </div>
 </section>
-
-<script>
-  // Under reduced motion the detour train waits at the detour's station instead.
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-
-  function park() {
-    if (!reducedMotion.matches) return;
-    for (const svg of document.querySelectorAll<SVGSVGElement>(
-      '[data-detour]',
-    )) {
-      svg.pauseAnimations();
-      svg.setCurrentTime(8.26 * 0.5);
-    }
-  }
-
-  park();
-  document.addEventListener('astro:page-load', park);
-</script>
 
 <style>
   .yori {
@@ -208,6 +207,17 @@ const keyTimes =
     fill: var(--panel);
     stroke: var(--fg);
     stroke-width: 4;
+  }
+
+  /* Under reduced motion the train waits at the detour's station instead. */
+  .dt-train {
+    transform: translate(170px, 82px);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .dt-train {
+      animation: detour 8.26s linear infinite;
+    }
   }
 
   .dt-train rect {

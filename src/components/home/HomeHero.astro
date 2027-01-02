@@ -99,35 +99,41 @@ const name = t.stations.home.name;
 
 <script>
   import '../../scripts/parallax';
+  import { trackKeyframes, trackLength, type Point } from '../../lib/track';
   import { onFrame } from '../../scripts/frame';
+  import { hold } from '../../scripts/hold';
   import { tick } from '../../scripts/sound';
   import { speed } from '../../scripts/speed';
 
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
   const GLYPHS = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  /** The hero train's normal speed, in px per ms. */
+  const CRUISE = 0.05;
+  /** Where the train starts, in px along the route. */
+  const START = 120;
+  /** Laps already behind the train at the start, so it has room to run backward. */
+  const LAPS = 1000;
   /** How long the alt name stays up before the board scrambles back. */
   const ALT_NAME_MS = 1700;
 
   class MzHero extends HTMLElement {
     #resize = new ResizeObserver(() => this.layout());
-    /** The train only runs while the hero is on screen, so the frame loop can sleep below it. */
-    #onScreen = new IntersectionObserver(([entry]) => {
-      this.#stopTrain?.();
-      this.#stopTrain =
-        entry?.isIntersecting && !reducedMotion.matches
-          ? onFrame((_, dt) => this.drive(dt))
-          : undefined;
-    });
-    #stopTrain?: () => void;
-    /** Distance of the hero train along the route. */
-    #trainAt = 120;
-    #routeLength = 0;
+    #relayout = () => this.layout();
+    /** The train's run along the route. The browser moves it, so it needs no script or layout. */
+    #run?: Animation;
+    /** Set while someone holds or rides, when the train's speed changes every frame. */
+    #stopDriving?: () => void;
+    #startDriving = () => {
+      this.#stopDriving ??= onFrame(() => this.drive());
+    };
     #morphing = false;
 
     connectedCallback() {
       this.#resize.observe(this);
-      this.#onScreen.observe(this);
+      reducedMotion.addEventListener('change', this.#relayout);
+      document.addEventListener('mz:hold', this.#startDriving);
+      document.addEventListener('mz:ride', this.#startDriving);
 
       const wordmark = this.querySelector<HTMLElement>('[data-wordmark]');
       wordmark?.addEventListener('pointermove', (event) => this.stretch(event));
@@ -140,9 +146,13 @@ const name = t.stations.home.name;
 
     disconnectedCallback() {
       this.#resize.disconnect();
-      this.#onScreen.disconnect();
-      this.#stopTrain?.();
-      this.#stopTrain = undefined;
+      reducedMotion.removeEventListener('change', this.#relayout);
+      document.removeEventListener('mz:hold', this.#startDriving);
+      document.removeEventListener('mz:ride', this.#startDriving);
+      this.#stopDriving?.();
+      this.#stopDriving = undefined;
+      this.#run?.cancel();
+      this.#run = undefined;
     }
 
     /* ---------- the route line and its train ---------- */
@@ -170,21 +180,30 @@ const name = t.stations.home.name;
       );
       const high = Math.round(Math.max(18, top * 0.45));
 
-      let d: string;
+      let track: Point[];
       let a: [number, number];
       let b: [number, number];
       if (w >= 760) {
         const x1 = Math.round(left + (right - left) * 0.2);
         const x2 = x1 + (low - high);
-        d = `M-90 ${low} H${x1} L${x2} ${high} H${w + 90}`;
+        track = [
+          [-90, low],
+          [x1, low],
+          [x2, high],
+          [w + 90, high],
+        ];
         a = [Math.round(left + (right - left) * 0.07), low];
         b = [Math.round(Math.min(w - 70, x2 + (w - x2) * 0.5)), high];
       } else {
-        d = `M-90 ${low} H${w + 90}`;
+        track = [
+          [-90, low],
+          [w + 90, low],
+        ];
         a = [Math.round(w * 0.18), low];
         b = [Math.round(w * 0.8), low];
       }
 
+      const d = `M${track.map((point) => point.join(' ')).join(' L')}`;
       svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
       route.setAttribute('d', d);
       casing.setAttribute('d', d);
@@ -193,35 +212,40 @@ const name = t.stations.home.name;
       stnB.setAttribute('cx', String(b[0]));
       stnB.setAttribute('cy', String(b[1]));
 
-      this.#routeLength = route.getTotalLength();
-      this.#trainAt %= Math.max(1, this.#routeLength);
-      this.placeTrain();
+      this.startTrain(track);
     }
 
-    /** The train runs continuously, and speeds up while someone holds to depart. Heading back,
-     *  it slows to a stop and then runs backward. */
-    drive(dt: number) {
-      if (!this.#routeLength || reducedMotion.matches) return;
-      const level = Math.max(speed.hold * speed.hold, speed.ride);
-      const v = 0.05 + (1.25 * speed.dir - 0.05) * level;
-      const length = this.#routeLength;
-      this.#trainAt = (((this.#trainAt + v * dt) % length) + length) % length;
-      this.placeTrain();
-    }
-
-    placeTrain() {
-      const route = this.querySelector<SVGPathElement>('[data-route]');
+    /** Runs the train along a new route, from as far along as it was on the old one. */
+    startTrain(track: Point[]) {
       const train = this.querySelector('[data-train]');
-      if (!route || !train) return;
-      const p = route.getPointAtLength(this.#trainAt);
-      const q = route.getPointAtLength(
-        Math.min(this.#routeLength, this.#trainAt + 2),
+      if (!train) return;
+      // Only the time into the current lap: the laps behind it were as long as the old route.
+      const at =
+        Number(this.#run?.currentTime ?? START / CRUISE) %
+        Number(this.#run?.effect?.getTiming().duration ?? Infinity);
+      const rate = this.#run?.playbackRate ?? 1;
+      this.#run?.cancel();
+      const duration = Math.max(1, trackLength(track)) / CRUISE;
+      this.#run = train.animate(
+        trackKeyframes(track).map((frame) => ({ ...frame })),
+        { duration, iterations: Infinity },
       );
-      const angle = (Math.atan2(q.y - p.y, q.x - p.x) * 180) / Math.PI;
-      train.setAttribute(
-        'transform',
-        `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(${angle.toFixed(1)})`,
-      );
+      this.#run.playbackRate = rate;
+      this.#run.currentTime = (at % duration) + LAPS * duration;
+      // Under reduced motion the train stands still.
+      if (reducedMotion.matches) this.#run.pause();
+    }
+
+    /** The train speeds up while someone holds to depart. Heading back, it slows to a stop and
+     *  then runs backward. Once it's back to its normal speed, the frame loop can sleep. */
+    drive() {
+      const level = Math.max(speed.hold * speed.hold, speed.ride);
+      const v = CRUISE + (1.25 * speed.dir - CRUISE) * level;
+      if (this.#run) this.#run.playbackRate = v / CRUISE;
+      if (level === 0 && !hold.on) {
+        this.#stopDriving?.();
+        this.#stopDriving = undefined;
+      }
     }
 
     /* ---------- the name ---------- */
