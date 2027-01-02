@@ -26,6 +26,12 @@ export interface BoardSnapshot {
   data: BoardData;
 }
 
+/** What the sources get, except for the deadline, which starts anew for each of them. */
+export interface BoardContext extends Omit<SourceContext, 'signal'> {
+  /** How long a source may take in all, however many requests it makes. */
+  timeoutMs: number;
+}
+
 export interface BoardSources {
   twitch?: Source<TwitchData>;
   youtube?: Source<YouTubeData>;
@@ -51,7 +57,7 @@ export const TTL = {
 export async function boardSnapshot(options: {
   sources: BoardSources;
   cache: SourceCache;
-  ctx: SourceContext;
+  ctx: BoardContext;
   live: boolean;
   /** Lines set by hand (STATUS_OVERRIDE); only on a live board. */
   overrides?: LineServices;
@@ -61,7 +67,13 @@ export async function boardSnapshot(options: {
 
   const load = <T>(key: keyof typeof TTL, source: Source<T> | undefined) =>
     source
-      ? cache.get(key, TTL[key], () => source(ctx))
+      ? cache.get(key, TTL[key], () =>
+          source({
+            fetch: ctx.fetch,
+            now: ctx.now,
+            signal: AbortSignal.timeout(ctx.timeoutMs),
+          }),
+        )
       : Promise.resolve(undefined);
 
   const [twitch, youtube, osu, github, steam, services] = await Promise.all([

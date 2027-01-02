@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createCache } from './cache';
-import { boardSnapshot, type BoardSources } from './snapshot';
+import {
+  boardSnapshot,
+  type BoardContext,
+  type BoardSources,
+} from './snapshot';
 import type { SourceContext } from './sources';
 
 const NOW = new Date('2026-10-07T12:00:00Z');
 const at = NOW.toISOString();
-const ctx: SourceContext = { fetch: vi.fn(), now: () => NOW, timeoutMs: 1000 };
+const ctx: BoardContext = { fetch: vi.fn(), now: () => NOW, timeoutMs: 1000 };
 
 const sources = (overrides: Partial<BoardSources> = {}): BoardSources => ({
   twitch: async () => ({ live: true, title: 'On stream', updatedAt: at }),
@@ -133,5 +137,30 @@ describe('board snapshot', () => {
     });
     expect(built.data).toEqual({});
     expect(load).not.toHaveBeenCalled();
+  });
+
+  it('gives a source one deadline for all of its requests together', async () => {
+    const signals: AbortSignal[] = [];
+    const steam = async (source: SourceContext) => {
+      signals.push(source.signal);
+      // A first request that answers in time, then one that hangs until the deadline.
+      await new Promise((done) => setTimeout(done, 20));
+      return new Promise<never>((_, fail) =>
+        source.signal.addEventListener('abort', () =>
+          fail(source.signal.reason),
+        ),
+      );
+    };
+    const started = performance.now();
+    const snapshot = await boardSnapshot({
+      sources: sources({ steam }),
+      cache: createCache(),
+      ctx: { ...ctx, timeoutMs: 40 },
+      live: true,
+    });
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(signals[0].aborted).toBe(true);
+    expect(snapshot.data.steam).toBeNull();
+    expect(snapshot.data.github).toEqual({ lastPushAt: at, updatedAt: at });
   });
 });

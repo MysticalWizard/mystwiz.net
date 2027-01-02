@@ -36,11 +36,10 @@ function fakeFetch(routes: Record<string, Route>) {
   });
 }
 
-const context = (fetch: SourceContext['fetch']): SourceContext => ({
-  fetch,
-  now: () => NOW,
-  timeoutMs: 1000,
-});
+const context = (
+  fetch: SourceContext['fetch'],
+  signal = new AbortController().signal,
+): SourceContext => ({ fetch, now: () => NOW, signal });
 
 describe('twitch', () => {
   const token = {
@@ -120,6 +119,23 @@ describe('twitch', () => {
     const urls = fetch.mock.calls.map(([url]) => String(url));
     expect(urls.filter((u) => u.includes('oauth2/token'))).toHaveLength(1);
     expect(urls.filter((u) => u.includes('helix/users'))).toHaveLength(1);
+  });
+
+  it('makes every request under the one deadline it is given', async () => {
+    const fetch = fakeFetch({
+      'https://id.twitch.tv/oauth2/token': token,
+      'https://api.twitch.tv/helix/streams': { data: [] },
+      'https://api.twitch.tv/helix/users': { data: [{ id: '42' }] },
+      'https://api.twitch.tv/helix/videos': { data: [] },
+    });
+    const { signal } = new AbortController();
+    const source = twitch(
+      { clientId: 'id', clientSecret: 'secret' },
+      'mystclwzrd',
+    );
+    await source(context(fetch, signal));
+    expect(fetch).toHaveBeenCalledTimes(4);
+    for (const [, init] of fetch.mock.calls) expect(init?.signal).toBe(signal);
   });
 
   it('gets a new token when the old one is refused', async () => {

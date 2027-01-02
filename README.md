@@ -100,7 +100,7 @@ when the status page doesn't answer. Set it as a secret, with
 `pnpm wrangler secret put STATUS_OVERRIDE` or in the Cloudflare dashboard (the Worker's Settings >
 Variables and Secrets, type Secret). Don't use the Text type: the next deploy from `main` removes
 text variables that aren't in the Wrangler config, and secrets stay. It's read on request, so it
-needs no rebuild: open pages pick it up on their next poll, within about a minute and a half with
+needs no rebuild: open pages pick it up on their next poll, within about two and a half minutes with
 the edge cache. To clear it, delete the secret. A value it can't use (bad JSON, an unknown line or
 status) is logged in the Worker's logs, and the parts it can use still apply.
 
@@ -108,10 +108,10 @@ status) is logged in the Worker's logs, and the parts it can use still apply.
 
 The Cloudflare adapter generates the Worker config at build time (`dist/server/wrangler.json`) and
 merges in `wrangler.jsonc`, which only holds what the adapter doesn't set: the Worker's name
-(`mystwiz-net`), Workers Cache, and assets routing. Paths with no page get `404.html` from the
+(`mystwiz-net`), Workers Cache, Workers Logs, and assets routing. Paths with no page get `404.html` from the
 assets without running the Worker, and only `/api/*` runs it. Workers Cache serves the board
-endpoint from Cloudflare's cache for as long as its `Cache-Control` allows; it only runs on
-Cloudflare, not in `pnpm dev` or `pnpm preview`.
+endpoint from Cloudflare's cache for as long as its cache headers allow, and refreshes it in the
+background for a minute after that; it only runs on Cloudflare, not in `pnpm dev` or `pnpm preview`.
 
 ```sh
 pnpm build

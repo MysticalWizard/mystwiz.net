@@ -23,7 +23,7 @@ import { github, osu, statusPage, steam, twitch, youtube } from './sources';
 
 export type { BoardMode, BoardSnapshot } from './snapshot';
 
-/** Short timeouts: a slow source must not hold up the board. */
+/** How long a source may take, all its requests together: a slow one must not hold up the board. */
 const TIMEOUT_MS = 4000;
 
 let sources: BoardSources | undefined;

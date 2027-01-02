@@ -18,7 +18,8 @@ import {
 export interface SourceContext {
   fetch: (input: string, init?: RequestInit) => Promise<Response>;
   now: () => Date;
-  timeoutMs: number;
+  /** Aborts when the source's time is up: one deadline for all of its requests together. */
+  signal: AbortSignal;
 }
 
 export type Source<T> = (ctx: SourceContext) => Promise<T>;
@@ -58,10 +59,7 @@ async function getJson<T>(
   url: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const res = await ctx.fetch(url, {
-    ...init,
-    signal: AbortSignal.timeout(ctx.timeoutMs),
-  });
+  const res = await ctx.fetch(url, { ...init, signal: ctx.signal });
   if (!res.ok) throw new HttpError(res.status, url, retryTime(res, ctx.now()));
   return (await res.json()) as T;
 }
